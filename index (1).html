@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AC Control Dashboard</title>
+<style>
+:root{--bg:#eef2f7;--card:#fff;--ink:#14202e;--mut:#66758a;--line:#dbe2ec;--acc:#1668dc;--ok:#16935a;--bad:#d03a31;--soft:#f3f6fa}
+@media(prefers-color-scheme:dark){:root{--bg:#0d131c;--card:#161f2b;--ink:#e9eff7;--mut:#93a2b6;--line:#2a3646;--acc:#4a93f5;--soft:#1e2937}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:16px;max-width:1100px;margin:auto}
+h1{font-size:21px;margin:0}main{max-width:1100px;margin:auto;padding:0 16px 32px}
+button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:10px 12px}
+button{cursor:pointer}button.sel{background:var(--acc);border-color:var(--acc);color:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 6px 20px #0000000f}
+#login{max-width:420px;margin:24px auto}#login input{width:100%;margin:4px 0 12px}#login button{width:100%}
+#grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:12px}
+.seg{display:flex;gap:6px;margin-top:10px}.seg button{flex:1;padding:9px 2px;text-transform:capitalize}
+.name{font-size:18px;font-weight:700;text-transform:capitalize}
+.badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--soft);color:var(--mut)}
+.badge.on{background:#16935a22;color:var(--ok)}.badge.off{background:#d03a3122;color:var(--bad)}
+.dial{display:flex;align-items:center;justify-content:space-between;margin:16px 0}
+.dial button{width:52px;height:52px;border-radius:50%;font-size:24px}
+.set{font-size:56px;font-weight:700;font-variant-numeric:tabular-nums}.cap{color:var(--mut);font-size:12px;text-align:center}
+.power{width:100%;margin-top:4px;font-weight:700;padding:13px}.power.sel{background:var(--ok);border-color:var(--ok)}
+.alert{background:#d03a3122;color:var(--bad);border-radius:10px;padding:10px;margin-top:12px;font-weight:600}
+select{width:100%;margin-top:6px}.swing{width:100%;margin-top:6px}details{margin-top:12px}summary{cursor:pointer;color:var(--mut)}
+details button{flex:1}.msg{color:var(--mut);font-size:13px;margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.offline .dial,.offline .seg,.offline .power{opacity:.45}
+header{background:linear-gradient(120deg,#1668dc,#12a3b5);color:#fff;max-width:1100px;border-radius:0 0 22px 22px;margin-bottom:16px}
+.auto{margin-top:14px;padding:12px;border-radius:14px;background:var(--soft)}
+.auto .row{margin-top:8px}.auto input,.auto select{background:var(--card);width:150px;margin:0}
+.clean{margin-top:12px;padding:12px;border-radius:14px;border:1px solid #12a3b566;background:#12a3b514}
+.clean button{width:100%;font-weight:700}.clean button.sel{background:#12a3b5;border-color:#12a3b5}
+.clean progress{width:100%;height:8px;margin-top:8px;accent-color:#12a3b5}
+</style>
+</head>
+<body>
+<header>
+  <h1>❄️ AC Control Dashboard</h1>
+  <div id="top" hidden><span id="conn" class="badge">Connecting</span> <button id="alloff">All ACs off</button> <button id="logout">Log out</button></div>
+</header>
+<main>
+  <form id="login" class="card">
+    <label>Broker address<input id="host" required value="d11fc006.aka.ap-southeast-1.emqxsl.com"></label>
+    <label>Username<input id="user" required autocomplete="username"></label>
+    <label>Password<input id="pass" type="password" required autocomplete="current-password"></label>
+    <p><label><input id="keep" type="checkbox" style="width:auto"> Remember on this device</label></p>
+    <button class="sel">Connect</button>
+    <p id="err" class="cap" role="alert"></p>
+  </form>
+  <p id="empty" class="card" hidden>Waiting for your ESP32. Check that it is powered and its Serial Monitor shows "Connected to broker".</p>
+  <div id="grid"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const BRANDS={"Voltas":["VOLTAS","COOLIX"],"LG":["LG","LG2"],"Daikin":["DAIKIN","DAIKIN2","DAIKIN216","DAIKIN176","DAIKIN160","DAIKIN152","DAIKIN128","DAIKIN64"],
+"Samsung":["SAMSUNG_AC"],"Hitachi":["HITACHI_AC","HITACHI_AC1","HITACHI_AC424"],"Panasonic":["PANASONIC_AC"],"Blue Star":["BLUESTARHEAVY","COOLIX"],
+"Carrier":["CARRIER_AC64","COOLIX"],"Lloyd (try)":["COOLIX","TCL112AC"],"Godrej (try)":["COOLIX"],"Whirlpool":["WHIRLPOOL_AC"],
+"Haier":["HAIER_AC","HAIER_AC_YRW02","HAIER_AC176"],"O General / Fujitsu":["FUJITSU_AC"],"Mitsubishi":["MITSUBISHI_AC","MITSUBISHI_HEAVY_152"],
+"Toshiba":["TOSHIBA_AC"],"Sharp":["SHARP_AC"],"Gree":["GREE"],"Midea":["MIDEA"],"Kelvinator":["KELVINATOR"],"TCL":["TCL112AC"]};
+const devices={};let client;
+function send(id,cmd){if(client&&client.connected)client.publish(`acremote/${id}/cmd`,cmd,{qos:1})}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function btn(text,fn,cls){const b=el('button',cls,text);b.type='button';b.onclick=fn;return b}
+function device(id){
+  if(devices[id])return devices[id];
+  const d=devices[id]={s:{temp:24},online:false},c=el('section','card');
+  const head=el('div','row');d.badge=el('span','badge','Offline');head.append(el('span','name',id),d.badge);
+  const dial=el('div','dial'),mid=el('div');d.set=el('div','set','--');mid.append(d.set,el('div','cap','AC set temperature'));
+  const step=n=>send(id,'temp:'+Math.min(30,Math.max(16,d.s.temp+n)));
+  const minus=btn('−',()=>step(-1)),plus=btn('+',()=>step(1));minus.ariaLabel='Lower temperature';plus.ariaLabel='Raise temperature';
+  dial.append(minus,mid,plus);
+  d.power=btn('Turn on',()=>send(id,'power:'+(d.s.power?'off':'on')),'power');
+  const seg=(key,vals)=>{const w=el('div','seg');d[key]={};for(const v of vals){d[key][v]=btn(v,()=>send(id,key+':'+v));w.append(d[key][v])}return w};
+  d.room=el('div','row');d.alert=el('div','alert');d.alert.hidden=true;
+  d.brand=el('select');d.brand.ariaLabel='AC brand';d.brand.append(new Option('Choose AC brand (or press your remote)','UNKNOWN'));
+  for(const [name,list] of Object.entries(BRANDS)){const g=el('optgroup');g.label=name;list.forEach((p,i)=>g.append(new Option(name+(list.length>1?' – type '+(i+1):''),p)));d.brand.append(g)}
+  d.brand.append(new Option('Signals copied from my remote','LEARNED'));
+  d.brand.onchange=()=>send(id,'protocol:'+d.brand.value);
+  d.swing=btn('Swing: off',()=>send(id,'swing:'+(d.s.swing?'off':'on')),'swing');
+  const more=el('details'),tools=el('div','row');
+  tools.append(btn('Learn ON',()=>send(id,'learn:on')),btn('Learn OFF',()=>send(id,'learn:off')),btn('Test IR LED',()=>send(id,'testled')));
+  more.append(el('summary','','Brand not working? Setup tools'),tools);
+  d.auto=el('div','auto');
+  const line=(label,node)=>{const r=el('div','row');r.append(el('span','',label),node);d.auto.append(r);return node};
+  d.autoBtn=line('Auto temperature',btn('Off',()=>send(id,'auto:'+(d.s.auto?'off':'on'))));
+  d.out=line('Outdoor',el('strong','','Set city'));
+  const city=el('input');city.placeholder='City name';city.ariaLabel='City';line('City',city);
+  city.onchange=async()=>{try{const j=await(await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(city.value))).json();
+    const p=j.results[0];send(id,`loc:${p.latitude.toFixed(2)},${p.longitude.toFixed(2)}`);city.value=p.name}catch{city.value='';city.placeholder='City not found'}};
+  for(const [key,label] of [['on','Daily ON'],['off','Daily OFF']]){const t=el('input');t.type='time';t.ariaLabel=label;t.onchange=()=>send(id,key+':'+(t.value||'off'));d[key+'T']=line(label,t)}
+  const sl=el('select');sl.ariaLabel='Sleep timer';for(const [n,x] of [[0,'No sleep timer'],[30,'30 minutes'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']])sl.append(new Option(x,n));
+  sl.onchange=()=>send(id,'sleep:'+sl.value);d.sl=line('Turn off after',sl);d.left=el('div','cap');d.auto.append(d.left);
+  d.clean=el('div','clean');d.cleanBtn=btn('✨ Start cleaning',()=>send(id,'clean:'+(d.s.clean?'off':'on')));
+  d.bar=el('progress');d.bar.max=30;d.bar.ariaLabel='Cleaning progress';d.cleanText=el('div','cap');d.clean.append(d.cleanBtn,d.bar,d.cleanText);
+  d.msg=el('div','msg','No data yet');d.card=c;
+  c.append(head,d.room,dial,d.power,seg('mode',['cool','dry','fan','heat','auto']),seg('fan',['auto','low','medium','high']),d.swing,d.brand,d.clean,d.auto,more,d.alert,d.msg);
+  $('grid').append(c);$('empty').hidden=true;return d;
+}
+function render(d){
+  const s=d.s;
+  d.badge.textContent=d.online?'Online':'Offline';d.badge.className='badge '+(d.online?'on':'off');d.card.classList.toggle('offline',!d.online);
+  d.set.textContent=s.temp+'°';
+  d.power.textContent=s.power?'AC is ON – tap to turn off':'AC is OFF – tap to turn on';d.power.classList.toggle('sel',!!s.power);
+  for(const key of ['mode','fan'])for(const [v,b] of Object.entries(d[key]))b.classList.toggle('sel',String(s[key]).toLowerCase().replace('_only','')===v||(key==='fan'&&v==='low'&&s[key]==='Min')||(key==='fan'&&v==='high'&&s[key]==='Max'));
+  d.swing.textContent='Swing: '+(s.swing?'on':'off');d.swing.classList.toggle('sel',!!s.swing);
+  if(s.protocol&&![...d.brand.options].some(o=>o.value===s.protocol))d.brand.append(new Option(s.protocol,s.protocol));
+  if(s.protocol)d.brand.value=s.protocol;
+  d.room.textContent='';d.room.append(el('span','cap','Room temperature'),el('strong','',typeof s.room==='number'?s.room.toFixed(1)+' °C':'Sensor not connected'));
+  d.autoBtn.textContent=s.auto?'On':'Off';d.autoBtn.classList.toggle('sel',!!s.auto);
+  d.out.textContent=typeof s.out==='number'?s.out.toFixed(1)+' °C':'Set city';
+  const hm=m=>m>=0?String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'):'';
+  for(const [t,v] of [[d.onT,s.onAt],[d.offT,s.offAt]])if(document.activeElement!==t)t.value=hm(v??-1);
+  d.left.textContent=s.sleep?`AC turns off in about ${s.sleep} min`:'';if(!s.sleep)d.sl.value='0';
+  const cl=s.clean||0;d.cleanBtn.textContent=cl?'Stop cleaning and turn off':'✨ Start cleaning';d.cleanBtn.classList.toggle('sel',!!cl);
+  d.bar.hidden=!cl;d.bar.value=30-cl;d.cleanText.textContent=cl?`Cleaning: about ${cl} min left`:'30-minute fan cycle to dry the indoor coil';
+  d.alert.hidden=!s.alert;if(s.alert)d.alert.textContent=`Gap alert: room is ${(s.room-s.temp>0?'+':'')}${(s.room-s.temp).toFixed(1)} °C from the set temperature after 2 hours`;
+  d.msg.textContent=s.msg?`${s.msg} · last change by ${({REMOTE:'the remote',TIMER:'a timer',AUTO:'auto temperature'})[s.by]||'dashboard'}`:'No data yet';
+}
+function connect(c){
+  const url=/^wss?:\/\//.test(c.host)?c.host:`wss://${c.host.replace(/^.*:\/\//,'').replace(/[:\/].*$/,'')}:8084/mqtt`;
+  $('err').textContent='Connecting…';
+  if(!window.mqtt){$('err').textContent='Could not load the MQTT library. Check your internet and reload.';return}
+  client=mqtt.connect(url,{username:c.user,password:c.pass,reconnectPeriod:3000});
+  let ok=false;
+  client.on('connect',()=>{ok=true;$('login').hidden=true;$('top').hidden=false;$('empty').hidden=Object.keys(devices).length>0;
+    $('conn').textContent='Connected';$('conn').className='badge on';client.subscribe(['acremote/+/state','acremote/+/online'])});
+  client.on('close',()=>{$('conn').textContent='Reconnecting';$('conn').className='badge off';
+    for(const d of Object.values(devices)){d.online=false;render(d)}
+    if(!ok)$('err').textContent='Could not connect. Check the address, username and password.'});
+  client.on('error',e=>{if(!ok)$('err').textContent='Could not connect: '+e.message});
+  client.on('message',(topic,buf)=>{
+    const [,id,kind]=topic.split('/');if(!/^[\w-]{1,32}$/.test(id))return;
+    const d=device(id);
+    if(kind==='online')d.online=buf.toString()==='1';
+    else{try{d.s=JSON.parse(buf.toString())}catch{return}}
+    render(d);
+  });
+}
+$('login').onsubmit=e=>{e.preventDefault();const c={host:$('host').value.trim(),user:$('user').value,pass:$('pass').value};
+  if($('keep').checked)try{localStorage.setItem('acLogin',JSON.stringify(c))}catch{}
+  if(client)client.end(true);connect(c)};
+$('logout').onclick=()=>{try{localStorage.removeItem('acLogin')}catch{}location.reload()};
+$('alloff').onclick=()=>Object.keys(devices).forEach(id=>send(id,'power:off'));
+try{const c=JSON.parse(localStorage.getItem('acLogin'));if(c){$('host').value=c.host;$('user').value=c.user;$('pass').value=c.pass;$('keep').checked=true;connect(c)}}catch{}
+</script>
+</body>
+</html>
